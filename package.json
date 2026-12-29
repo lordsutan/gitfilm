@@ -1,0 +1,11 @@
+{
+  "name": "gitfilm",
+  "version": "0.1.0",
+  "description": "Your repo history as an animated film. One HTML file, no upload, export WebM. Agent skill included.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/",
+    "build": "node tools/build-player.mjs"
+  }
+}

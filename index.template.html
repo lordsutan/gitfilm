@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitFilm — your repo history as a film</title>
+<meta name="description" content="Turn git log into an animated film of your repository growing. One HTML file, no upload, export WebM. Agent skill included.">
+<style>
+  :root { --bg:#f6f1e7; --ink:#23201b; --muted:#8a8172; --card:#fffdf7; --line:#ddd3bf; --accent:#e4572e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:28px 20px 6px; max-width:1180px; margin:0 auto; }
+  h1 { margin:0; font-size:34px; letter-spacing:-.5px; }
+  h1 .pop { color:var(--accent); }
+  .tag { color:var(--muted); margin:6px 0 0; font-size:16px; }
+  main { max-width:1180px; margin:0 auto; padding:18px 20px 40px; display:grid; grid-template-columns:1fr 320px; gap:18px; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+  .stage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; }
+  .transport { display:flex; gap:10px; align-items:center; margin-top:12px; }
+  .transport input[type=range]{ flex:1; }
+  button { font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink);
+           border-radius:9px; padding:9px 14px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  label { font-size:13px; font-weight:600; color:var(--muted); display:block; margin-bottom:5px; }
+  select, input[type=text], textarea { width:100%; font:inherit; padding:9px 10px; border:1px solid var(--line);
+           border-radius:9px; background:#fff; color:var(--ink); }
+  textarea { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; height:150px; resize:vertical; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .hint { font-size:12.5px; color:var(--muted); line-height:1.5; }
+  .err { color:#b3261e; font-size:13px; min-height:16px; }
+  .cmd { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; background:#efe7d6; border-radius:9px; padding:10px; word-break:break-all; line-height:1.5; }
+  footer { max-width:1180px; margin:0 auto; padding:0 20px 36px; color:var(--muted); font-size:14px; line-height:1.6; }
+  code { background:#efe7d6; padding:1px 6px; border-radius:5px; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Git<span class="pop">Film</span></h1>
+  <p class="tag">Your repository, growing up on film. Files swell as they're touched, commits land one by one — export it for your README or launch post.</p>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="cv" width="1280" height="720"></canvas>
+    <div class="transport">
+      <button id="play" class="primary">▶ Play</button>
+      <input id="scrub" type="range" min="0" max="1000" value="0">
+      <span id="clock" class="hint"></span>
+    </div>
+    <div class="transport">
+      <button id="export">Export WebM</button>
+      <button id="png">PNG frame</button>
+      <span class="hint">WebM records in real time — the film plays once while it records.</span>
+    </div>
+  </section>
+  <aside class="panel">
+    <div>
+      <label>1 · Run this inside your repo</label>
+      <div class="cmd" id="cmd">git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat &gt; history.txt</div>
+      <button id="copy" style="margin-top:8px">Copy command</button>
+    </div>
+    <div>
+      <label for="sample">Sample histories</label>
+      <select id="sample"></select>
+    </div>
+    <div>
+      <label for="log">2 · Paste the output (or load history.txt)</label>
+      <textarea id="log" spellcheck="false"></textarea>
+      <div class="err" id="err"></div>
+      <input id="file" type="file" accept=".txt,.log">
+    </div>
+    <div>
+      <label for="title">Title</label>
+      <input id="title" type="text">
+    </div>
+    <div class="row">
+      <div><label for="format">Format</label>
+        <select id="format"><option value="1280x720" selected>16:9 landscape</option><option value="720x1280">9:16 vertical</option><option value="960x960">1:1 square</option></select></div>
+      <div><label for="theme">Theme</label>
+        <select id="theme"><option value="paper" selected>Paper</option><option value="midnight">Midnight</option></select></div>
+    </div>
+    <div>
+      <label for="duration">Duration: <span id="durVal">10</span>s</label>
+      <input id="duration" type="range" min="4" max="60" step="1" value="10" style="width:100%">
+    </div>
+    <p class="hint">Bubble size = lines added + deleted over the file's life; color = top-level folder. Commit subjects and author names appear in the film — check before sharing a private repo's history.</p>
+  </aside>
+</main>
+<footer>
+  Check a history from the terminal: <code>node tools/gitfilm.mjs validate history.txt</code> ·
+  render a preview frame: <code>node tools/gitfilm.mjs frame history.txt --at 5 --out frame.svg</code><br>
+  Agents can film your repo too — the included skill teaches them to run the git command, validate, and preview frames.
+</footer>
+<script>
+/*__CORE__*/
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+let model = null, t = 0, playing = false, lastTs = 0;
+
+const sampleSel = $("sample");
+for (const [key, s] of Object.entries(SAMPLES)) {
+  const o = document.createElement("option"); o.value = key; o.textContent = s.title; sampleSel.appendChild(o);
+}
+function loadSample(key) {
+  $("log").value = SAMPLES[key].log;
+  $("title").value = SAMPLES[key].title;
+  reparse();
+}
+function reparse() {
+  try {
+    model = buildModel(parseLog($("log").value));
+    $("err").textContent = "";
+    t = 0;
+    draw();
+  } catch (e) { $("err").textContent = e.message; }
+}
+function duration() { return Number($("duration").value); }
+function draw() {
+  if (!model) return;
+  const [w, h] = $("format").value.split("x").map(Number);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const frame = frameAt(model, t, duration());
+  const L = layout(model, frame, { width: w, height: h, title: $("title").value, theme: $("theme").value });
+  const th = L.theme;
+  ctx.fillStyle = th.bg; ctx.fillRect(0, 0, L.W, L.H);
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = th.ink; ctx.font = `700 ${L.titleSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  ctx.fillText(L.title, L.titleX, L.titleY);
+  ctx.fillStyle = th.muted; ctx.font = `700 ${L.dateSize}px system-ui, sans-serif`; ctx.textAlign = "right";
+  ctx.fillText(L.dateText, L.dateX, L.dateY);
+  let lx = L.padX;
+  ctx.font = `${L.legendSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  for (const a of L.legend) {
+    ctx.beginPath(); ctx.arc(lx + 6, L.legendY - 4, 6, 0, Math.PI * 2);
+    ctx.fillStyle = a.color; ctx.fill();
+    ctx.fillStyle = th.muted; ctx.fillText(a.name, lx + 17, L.legendY);
+    lx += 24 + ctx.measureText(a.name).width + 14;
+  }
+  for (const b of L.bubbles) {
+    ctx.beginPath(); ctx.arc(b.cx, b.cy, b.r, 0, Math.PI * 2);
+    ctx.globalAlpha = b.pulse ? 1 : 0.78;
+    ctx.fillStyle = b.file.color; ctx.fill();
+    ctx.globalAlpha = 1;
+    if (b.pulse) { ctx.strokeStyle = th.ink; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (b.label && b.r > 16) {
+      ctx.fillStyle = "#fff";
+      ctx.font = `600 ${Math.max(10, Math.min(15, b.r * 0.34))}px system-ui, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(b.label, b.cx, b.cy);
+      ctx.textBaseline = "alphabetic";
+    }
+  }
+  ctx.beginPath(); ctx.arc(L.subjectX + 8, L.subjectY - L.subjectSize * 0.32, 8, 0, Math.PI * 2);
+  ctx.fillStyle = L.authorColor; ctx.fill();
+  ctx.fillStyle = th.ink; ctx.font = `600 ${L.subjectSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  ctx.fillText(truncate(L.subject, 64), L.subjectX + 26, L.subjectY);
+  ctx.fillStyle = th.muted; ctx.font = `${L.statsSize}px system-ui, sans-serif`;
+  ctx.fillText(L.statsText, L.subjectX, L.statsY);
+  ctx.fillStyle = th.grid; ctx.fillRect(0, L.barY, L.W, L.barH);
+  ctx.fillStyle = L.authorColor; ctx.fillRect(0, L.barY, L.W * L.progress, L.barH);
+  $("scrub").value = Math.round((t / duration()) * 1000);
+  $("clock").textContent = t.toFixed(1) + "s";
+}
+function step(ts) {
+  if (!playing) return;
+  t += Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
+  if (t >= duration()) {
+    t = duration();
+    setPlaying(false);
+    if (recorder) recorder.stop();
+  }
+  draw();
+  if (playing) requestAnimationFrame(step);
+}
+function setPlaying(on) {
+  playing = on;
+  $("play").textContent = on ? "⏸ Pause" : "▶ Play";
+  if (on) { lastTs = performance.now(); requestAnimationFrame(step); }
+}
+$("play").onclick = () => {
+  if (!model) return;
+  if (!playing && t >= duration()) t = 0;
+  setPlaying(!playing);
+};
+$("scrub").oninput = (e) => { t = (Number(e.target.value) / 1000) * duration(); draw(); };
+sampleSel.onchange = () => loadSample(sampleSel.value);
+$("log").oninput = reparse;
+$("file").onchange = async (e) => {
+  if (e.target.files[0]) { $("log").value = await e.target.files[0].text(); reparse(); }
+};
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText('git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat > history.txt');
+  $("copy").textContent = "Copied ✓";
+  setTimeout(() => { $("copy").textContent = "Copy command"; }, 1600);
+};
+for (const id of ["title", "format", "theme"]) $(id).oninput = draw;
+$("duration").oninput = () => { $("durVal").textContent = $("duration").value; draw(); };
+$("png").onclick = () => {
+  const a = document.createElement("a");
+  a.href = cv.toDataURL("image/png"); a.download = "gitfilm-frame.png"; a.click();
+};
+let recorder = null;
+$("export").onclick = () => {
+  if (!model || recorder) return;
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime) { $("err").textContent = "WebM export is not supported in this browser."; return; }
+  const chunks = [];
+  recorder = new MediaRecorder(cv.captureStream(30), { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
+    a.download = "gitfilm.webm"; a.click();
+    recorder = null; $("export").textContent = "Export WebM";
+  };
+  $("export").textContent = "● Recording…";
+  t = 0; draw();
+  recorder.start();
+  setPlaying(true);
+};
+loadSample("nebula");
+</script>
+</body>
+</html>

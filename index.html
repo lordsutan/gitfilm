@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitFilm — your repo history as a film</title>
+<meta name="description" content="Turn git log into an animated film of your repository growing. One HTML file, no upload, export WebM. Agent skill included.">
+<style>
+  :root { --bg:#f6f1e7; --ink:#23201b; --muted:#8a8172; --card:#fffdf7; --line:#ddd3bf; --accent:#e4572e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:28px 20px 6px; max-width:1180px; margin:0 auto; }
+  h1 { margin:0; font-size:34px; letter-spacing:-.5px; }
+  h1 .pop { color:var(--accent); }
+  .tag { color:var(--muted); margin:6px 0 0; font-size:16px; }
+  main { max-width:1180px; margin:0 auto; padding:18px 20px 40px; display:grid; grid-template-columns:1fr 320px; gap:18px; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+  .stage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; }
+  .transport { display:flex; gap:10px; align-items:center; margin-top:12px; }
+  .transport input[type=range]{ flex:1; }
+  button { font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink);
+           border-radius:9px; padding:9px 14px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  label { font-size:13px; font-weight:600; color:var(--muted); display:block; margin-bottom:5px; }
+  select, input[type=text], textarea { width:100%; font:inherit; padding:9px 10px; border:1px solid var(--line);
+           border-radius:9px; background:#fff; color:var(--ink); }
+  textarea { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; height:150px; resize:vertical; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .hint { font-size:12.5px; color:var(--muted); line-height:1.5; }
+  .err { color:#b3261e; font-size:13px; min-height:16px; }
+  .cmd { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; background:#efe7d6; border-radius:9px; padding:10px; word-break:break-all; line-height:1.5; }
+  footer { max-width:1180px; margin:0 auto; padding:0 20px 36px; color:var(--muted); font-size:14px; line-height:1.6; }
+  code { background:#efe7d6; padding:1px 6px; border-radius:5px; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Git<span class="pop">Film</span></h1>
+  <p class="tag">Your repository, growing up on film. Files swell as they're touched, commits land one by one — export it for your README or launch post.</p>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="cv" width="1280" height="720"></canvas>
+    <div class="transport">
+      <button id="play" class="primary">▶ Play</button>
+      <input id="scrub" type="range" min="0" max="1000" value="0">
+      <span id="clock" class="hint"></span>
+    </div>
+    <div class="transport">
+      <button id="export">Export WebM</button>
+      <button id="png">PNG frame</button>
+      <span class="hint">WebM records in real time — the film plays once while it records.</span>
+    </div>
+  </section>
+  <aside class="panel">
+    <div>
+      <label>1 · Run this inside your repo</label>
+      <div class="cmd" id="cmd">git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat &gt; history.txt</div>
+      <button id="copy" style="margin-top:8px">Copy command</button>
+    </div>
+    <div>
+      <label for="sample">Sample histories</label>
+      <select id="sample"></select>
+    </div>
+    <div>
+      <label for="log">2 · Paste the output (or load history.txt)</label>
+      <textarea id="log" spellcheck="false"></textarea>
+      <div class="err" id="err"></div>
+      <input id="file" type="file" accept=".txt,.log">
+    </div>
+    <div>
+      <label for="title">Title</label>
+      <input id="title" type="text">
+    </div>
+    <div class="row">
+      <div><label for="format">Format</label>
+        <select id="format"><option value="1280x720" selected>16:9 landscape</option><option value="720x1280">9:16 vertical</option><option value="960x960">1:1 square</option></select></div>
+      <div><label for="theme">Theme</label>
+        <select id="theme"><option value="paper" selected>Paper</option><option value="midnight">Midnight</option></select></div>
+    </div>
+    <div>
+      <label for="duration">Duration: <span id="durVal">10</span>s</label>
+      <input id="duration" type="range" min="4" max="60" step="1" value="10" style="width:100%">
+    </div>
+    <p class="hint">Bubble size = lines added + deleted over the file's life; color = top-level folder. Commit subjects and author names appear in the film — check before sharing a private repo's history.</p>
+  </aside>
+</main>
+<footer>
+  Check a history from the terminal: <code>node tools/gitfilm.mjs validate history.txt</code> ·
+  render a preview frame: <code>node tools/gitfilm.mjs frame history.txt --at 5 --out frame.svg</code><br>
+  Agents can film your repo too — the included skill teaches them to run the git command, validate, and preview frames.
+</footer>
+<script>
+// GitFilm core: git log parsing + animation timeline.
+// Input is the output of:
+//   git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat
+// No dependencies. The browser player inlines this exact file.
+
+const PALETTE = [
+  "#e4572e", "#2e86ab", "#f2b134", "#4caf7d", "#8e5ea2", "#e56399",
+  "#3d5a80", "#98c1d9", "#ee6c4d", "#6a994e", "#bc4749", "#577590",
+];
+
+function parseLog(text) {
+  const commits = [];
+  let current = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line.trim()) continue;
+    const numstat = line.match(/^(-|\d+)\t(-|\d+)\t(.+)$/);
+    if (numstat && current) {
+      current.files.push({
+        added: numstat[1] === "-" ? 0 : Number(numstat[1]),
+        deleted: numstat[2] === "-" ? 0 : Number(numstat[2]),
+        path: normalizePath(numstat[3]),
+      });
+      continue;
+    }
+    const parts = line.split("|");
+    if (parts.length >= 3 && /^\d{4}-\d{2}-\d{2}/.test(parts[0].trim())) {
+      current = {
+        date: parts[0].trim(),
+        author: parts[1].trim(),
+        subject: parts.slice(2).join("|").trim(),
+        files: [],
+      };
+      commits.push(current);
+    }
+  }
+  if (commits.length === 0)
+    throw new Error('No commits found. Generate input with: git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat');
+  return commits;
+}
+
+// Rename entries look like "src/{old.js => new.js}" or "old.js => new.js".
+function normalizePath(p) {
+  const brace = p.match(/^(.*)\{.* => (.*)\}(.*)$/);
+  if (brace) return (brace[1] + brace[2] + brace[3]).replace(/\/{2,}/g, "/");
+  const arrow = p.split(" => ");
+  return arrow[arrow.length - 1];
+}
+
+function buildModel(commits) {
+  const files = new Map();
+  const authors = new Map();
+  let totalAdded = 0, totalDeleted = 0;
+  commits.forEach((c, ci) => {
+    if (!authors.has(c.author)) authors.set(c.author, { name: c.author, commits: 0, color: PALETTE[authors.size % PALETTE.length] });
+    authors.get(c.author).commits++;
+    for (const f of c.files) {
+      totalAdded += f.added; totalDeleted += f.deleted;
+      if (!files.has(f.path)) files.set(f.path, { path: f.path, dir: topDir(f.path), added: 0, deleted: 0, touches: 0, firstCommit: ci, history: [] });
+      const rec = files.get(f.path);
+      rec.added += f.added; rec.deleted += f.deleted; rec.touches++;
+      rec.history.push({ commit: ci, added: f.added, deleted: f.deleted });
+    }
+  });
+  const dirs = [...new Set([...files.values()].map((f) => f.dir))];
+  const dirColor = new Map(dirs.map((d, i) => [d, PALETTE[i % PALETTE.length]]));
+  const fileList = [...files.values()]
+    .map((f) => ({ ...f, color: dirColor.get(f.dir), weight: f.added + f.deleted }))
+    .sort((a, b) => b.weight - a.weight);
+  return {
+    commits, files: fileList, authors: [...authors.values()],
+    totalAdded, totalDeleted,
+    from: commits[0].date, to: commits[commits.length - 1].date,
+  };
+}
+
+const topDir = (p) => (p.includes("/") ? p.split("/")[0] : "(root)");
+
+// Deterministic frame at t seconds of a durationSec film. Commits are spread
+// evenly; each commit "lands" with a short pulse window for its files.
+function frameAt(model, tSec, durationSec = 10) {
+  const n = model.commits.length;
+  const t = Math.min(Math.max(tSec, 0), durationSec);
+  const progress = durationSec ? t / durationSec : 1;
+  const landed = Math.min(n, Math.floor(progress * n) + (progress > 0 ? 1 : 0));
+  const current = model.commits[Math.max(0, landed - 1)];
+  const pulse = new Set();
+  let added = 0, deleted = 0;
+  const fileState = new Map();
+  for (let i = 0; i < landed; i++) {
+    for (const f of model.commits[i].files) {
+      added += f.added; deleted += f.deleted;
+      const s = fileState.get(f.path) ?? { weight: 0 };
+      s.weight += f.added + f.deleted;
+      fileState.set(f.path, s);
+      if (i >= landed - 2) pulse.add(f.path);
+    }
+  }
+  return {
+    t, durationSec, progress, landed,
+    date: current.date, author: current.author, subject: current.subject,
+    added, deleted, fileState, pulse,
+    filesSeen: fileState.size,
+    done: progress >= 1,
+  };
+}
+
+const SAMPLES = {
+  nebula: {
+    title: "nebula — repo history",
+    log: `2024-01-08|Ayu|Initial commit: project skeleton
+120	0	README.md
+45	0	package.json
+2024-01-15|Ayu|Add config loader
+210	0	src/config.js
+60	0	test/config.test.js
+2024-02-02|Bimo|First renderer pass
+480	0	src/render.js
+90	0	src/canvas.js
+2024-02-20|Ayu|Fix config edge cases
+35	18	src/config.js
+22	4	test/config.test.js
+2024-03-05|Citra|Docs: getting started guide
+160	0	docs/guide.md
+12	6	README.md
+2024-03-18|Bimo|Renderer: layer support
+390	120	src/render.js
+140	0	src/layers.js
+2024-04-01|Ayu|CLI entry point
+180	0	src/cli.js
+30	10	package.json
+2024-04-22|Citra|Plugin API draft
+260	0	src/plugins.js
+80	0	docs/plugins.md
+2024-05-10|Bimo|Performance: dirty-region redraw
+150	95	src/render.js
+70	30	src/canvas.js
+2024-06-03|Ayu|Release 0.2.0
+25	25	package.json
+90	40	README.md
+2024-07-14|Citra|Examples gallery
+300	0	examples/demo.js
+120	0	examples/gallery.html
+2024-08-29|Bimo|Renderer rewrite: scene graph
+620	540	src/render.js
+280	60	src/layers.js
+2024-09-16|Ayu|Type definitions
+340	0	src/index.d.ts
+45	20	src/cli.js
+2024-10-07|Citra|Plugin marketplace index
+190	30	src/plugins.js
+110	25	docs/plugins.md
+2024-11-19|Bimo|Fix memory leak in layers
+55	40	src/layers.js
+30	12	test/config.test.js
+2024-12-12|Ayu|Release 1.0.0
+40	40	package.json
+150	80	README.md
+60	20	docs/guide.md`,
+  },
+  tiny: {
+    title: "tiny-cli — repo history",
+    log: `2025-02-01|Rani|init
+80	0	README.md
+30	0	main.py
+2025-02-09|Rani|arg parsing
+120	25	main.py
+2025-03-02|Dimas|add --json output
+95	10	main.py
+60	0	test_main.py
+2025-03-21|Rani|fix windows paths
+28	14	main.py
+18	6	test_main.py
+2025-04-11|Dimas|docs and examples
+140	20	README.md
+2025-05-01|Rani|v1.0
+15	15	README.md`,
+  },
+};
+
+// GitFilm layout: model + frame -> bubble map geometry.
+// Bubble positions are computed from FINAL file sizes so nothing jumps;
+// each bubble scales up as its file accumulates history.
+const THEMES = {
+  paper: { bg: "#f6f1e7", ink: "#23201b", muted: "#8a8172", grid: "#ddd3bf", card: "#fffdf7" },
+  midnight: { bg: "#141a26", ink: "#eef1f6", muted: "#8d99ae", grid: "#2a3448", card: "#1b2436" },
+};
+
+const MAX_BUBBLES = 110;
+
+function layout(model, frame, opts = {}) {
+  const W = opts.width ?? 1280, H = opts.height ?? 720;
+  const theme = THEMES[opts.theme] ?? THEMES.paper;
+  const title = opts.title ?? "";
+  const padX = Math.round(W * 0.045);
+  const top = Math.round(H * 0.17);
+  const bottom = H - Math.round(H * 0.16);
+  const plotW = W - padX * 2, plotH = bottom - top;
+
+  const shown = model.files.slice(0, MAX_BUBBLES);
+  const maxWeight = Math.max(...shown.map((f) => f.weight), 1);
+  // Radius from final weight; shelf-pack largest first.
+  const bubbles = shown.map((f) => ({ file: f, rFinal: 10 + 46 * Math.sqrt(f.weight / maxWeight) }));
+  let x = padX, y = top, rowH = 0;
+  for (const b of bubbles) {
+    const d = b.rFinal * 2 + 8;
+    if (x + d > padX + plotW && x > padX) { x = padX; y += rowH; rowH = 0; }
+    b.cx = x + d / 2; b.cy = y + d / 2;
+    x += d; rowH = Math.max(rowH, d);
+  }
+  // Scale the whole packing to fit the plot height if needed.
+  const packedH = y + rowH - top;
+  const fit = packedH > plotH ? plotH / packedH : 1;
+  for (const b of bubbles) {
+    b.cx = padX + (b.cx - padX) * fit;
+    b.cy = top + (b.cy - top) * fit;
+    b.rFinal *= fit;
+    const state = frame.fileState.get(b.file.path);
+    const frac = state ? Math.sqrt(state.weight / Math.max(b.file.weight, 1)) : 0;
+    b.r = Math.max(0, b.rFinal * Math.min(1, 0.25 + 0.75 * frac));
+    b.visible = Boolean(state);
+    b.pulse = frame.pulse.has(b.file.path);
+    b.label = b.rFinal >= 30 ? baseName(b.file.path) : null;
+  }
+
+  return {
+    W, H, theme, title,
+    titleX: padX, titleY: Math.round(H * 0.075),
+    titleSize: Math.round(Math.min(42, W * 0.033)),
+    dateText: frame.date,
+    dateX: W - padX, dateY: Math.round(H * 0.075),
+    dateSize: Math.round(Math.min(34, W * 0.027)),
+    bubbles: bubbles.filter((b) => b.visible),
+    hiddenFiles: model.files.length - shown.length,
+    subject: frame.subject,
+    author: frame.author,
+    authorColor: model.authors.find((a) => a.name === frame.author)?.color ?? theme.muted,
+    subjectX: padX, subjectY: H - Math.round(H * 0.085),
+    subjectSize: Math.round(Math.min(32, W * 0.025)),
+    statsText: `${frame.landed}/${model.commits.length} commits · ${frame.filesSeen} files · +${fmt(frame.added)} −${fmt(frame.deleted)} lines`,
+    statsY: H - Math.round(H * 0.038),
+    statsSize: Math.max(13, Math.round(W * 0.014)),
+    progress: frame.progress,
+    barY: H - Math.round(H * 0.018), barH: Math.max(4, Math.round(H * 0.008)),
+    padX,
+    legend: model.authors.slice(0, 6).map((a) => ({ name: a.name, color: a.color })),
+    legendY: Math.round(H * 0.125),
+    legendSize: Math.max(12, Math.round(W * 0.013)),
+  };
+}
+
+const baseName = (p) => p.split("/").pop();
+const fmt = (n) => n.toLocaleString("en-US");
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function toSVG(L) {
+  const t = L.theme;
+  const parts = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${L.W} ${L.H}" width="${L.W}" height="${L.H}" font-family="system-ui, sans-serif">`,
+    `<rect width="${L.W}" height="${L.H}" fill="${t.bg}"/>`,
+    `<text x="${L.titleX}" y="${L.titleY}" font-size="${L.titleSize}" font-weight="700" fill="${t.ink}">${esc(L.title)}</text>`,
+    `<text x="${L.dateX}" y="${L.dateY}" font-size="${L.dateSize}" font-weight="700" fill="${t.muted}" text-anchor="end">${esc(L.dateText)}</text>`,
+  ];
+  let lx = L.padX;
+  for (const a of L.legend) {
+    parts.push(`<circle cx="${lx + 6}" cy="${L.legendY - 4}" r="6" fill="${a.color}"/>`);
+    parts.push(`<text x="${lx + 17}" y="${L.legendY}" font-size="${L.legendSize}" fill="${t.muted}">${esc(a.name)}</text>`);
+    lx += 24 + a.name.length * L.legendSize * 0.62;
+  }
+  for (const b of L.bubbles) {
+    parts.push(`<circle cx="${b.cx.toFixed(1)}" cy="${b.cy.toFixed(1)}" r="${b.r.toFixed(1)}" fill="${b.file.color}" opacity="${b.pulse ? 1 : 0.78}"${b.pulse ? ` stroke="${t.ink}" stroke-width="2.5"` : ""}/>`);
+    if (b.label && b.r > 16)
+      parts.push(`<text x="${b.cx.toFixed(1)}" y="${b.cy.toFixed(1)}" font-size="${Math.max(10, Math.min(15, b.r * 0.34))}" font-weight="600" fill="#fff" text-anchor="middle" dominant-baseline="middle">${esc(b.label)}</text>`);
+  }
+  parts.push(`<circle cx="${L.subjectX + 8}" cy="${L.subjectY - L.subjectSize * 0.32}" r="8" fill="${L.authorColor}"/>`);
+  parts.push(`<text x="${L.subjectX + 26}" y="${L.subjectY}" font-size="${L.subjectSize}" font-weight="600" fill="${t.ink}">${esc(truncate(L.subject, 64))}</text>`);
+  parts.push(`<text x="${L.subjectX}" y="${L.statsY}" font-size="${L.statsSize}" fill="${t.muted}">${esc(L.statsText)}</text>`);
+  parts.push(`<rect x="0" y="${L.barY}" width="${L.W}" height="${L.barH}" fill="${t.grid}"/>`);
+  parts.push(`<rect x="0" y="${L.barY}" width="${(L.W * L.progress).toFixed(1)}" height="${L.barH}" fill="${L.authorColor}"/>`);
+  parts.push("</svg>");
+  return parts.join("\n");
+}
+
+const truncate = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+let model = null, t = 0, playing = false, lastTs = 0;
+
+const sampleSel = $("sample");
+for (const [key, s] of Object.entries(SAMPLES)) {
+  const o = document.createElement("option"); o.value = key; o.textContent = s.title; sampleSel.appendChild(o);
+}
+function loadSample(key) {
+  $("log").value = SAMPLES[key].log;
+  $("title").value = SAMPLES[key].title;
+  reparse();
+}
+function reparse() {
+  try {
+    model = buildModel(parseLog($("log").value));
+    $("err").textContent = "";
+    t = 0;
+    draw();
+  } catch (e) { $("err").textContent = e.message; }
+}
+function duration() { return Number($("duration").value); }
+function draw() {
+  if (!model) return;
+  const [w, h] = $("format").value.split("x").map(Number);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const frame = frameAt(model, t, duration());
+  const L = layout(model, frame, { width: w, height: h, title: $("title").value, theme: $("theme").value });
+  const th = L.theme;
+  ctx.fillStyle = th.bg; ctx.fillRect(0, 0, L.W, L.H);
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = th.ink; ctx.font = `700 ${L.titleSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  ctx.fillText(L.title, L.titleX, L.titleY);
+  ctx.fillStyle = th.muted; ctx.font = `700 ${L.dateSize}px system-ui, sans-serif`; ctx.textAlign = "right";
+  ctx.fillText(L.dateText, L.dateX, L.dateY);
+  let lx = L.padX;
+  ctx.font = `${L.legendSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  for (const a of L.legend) {
+    ctx.beginPath(); ctx.arc(lx + 6, L.legendY - 4, 6, 0, Math.PI * 2);
+    ctx.fillStyle = a.color; ctx.fill();
+    ctx.fillStyle = th.muted; ctx.fillText(a.name, lx + 17, L.legendY);
+    lx += 24 + ctx.measureText(a.name).width + 14;
+  }
+  for (const b of L.bubbles) {
+    ctx.beginPath(); ctx.arc(b.cx, b.cy, b.r, 0, Math.PI * 2);
+    ctx.globalAlpha = b.pulse ? 1 : 0.78;
+    ctx.fillStyle = b.file.color; ctx.fill();
+    ctx.globalAlpha = 1;
+    if (b.pulse) { ctx.strokeStyle = th.ink; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (b.label && b.r > 16) {
+      ctx.fillStyle = "#fff";
+      ctx.font = `600 ${Math.max(10, Math.min(15, b.r * 0.34))}px system-ui, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(b.label, b.cx, b.cy);
+      ctx.textBaseline = "alphabetic";
+    }
+  }
+  ctx.beginPath(); ctx.arc(L.subjectX + 8, L.subjectY - L.subjectSize * 0.32, 8, 0, Math.PI * 2);
+  ctx.fillStyle = L.authorColor; ctx.fill();
+  ctx.fillStyle = th.ink; ctx.font = `600 ${L.subjectSize}px system-ui, sans-serif`; ctx.textAlign = "left";
+  ctx.fillText(truncate(L.subject, 64), L.subjectX + 26, L.subjectY);
+  ctx.fillStyle = th.muted; ctx.font = `${L.statsSize}px system-ui, sans-serif`;
+  ctx.fillText(L.statsText, L.subjectX, L.statsY);
+  ctx.fillStyle = th.grid; ctx.fillRect(0, L.barY, L.W, L.barH);
+  ctx.fillStyle = L.authorColor; ctx.fillRect(0, L.barY, L.W * L.progress, L.barH);
+  $("scrub").value = Math.round((t / duration()) * 1000);
+  $("clock").textContent = t.toFixed(1) + "s";
+}
+function step(ts) {
+  if (!playing) return;
+  t += Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
+  if (t >= duration()) {
+    t = duration();
+    setPlaying(false);
+    if (recorder) recorder.stop();
+  }
+  draw();
+  if (playing) requestAnimationFrame(step);
+}
+function setPlaying(on) {
+  playing = on;
+  $("play").textContent = on ? "⏸ Pause" : "▶ Play";
+  if (on) { lastTs = performance.now(); requestAnimationFrame(step); }
+}
+$("play").onclick = () => {
+  if (!model) return;
+  if (!playing && t >= duration()) t = 0;
+  setPlaying(!playing);
+};
+$("scrub").oninput = (e) => { t = (Number(e.target.value) / 1000) * duration(); draw(); };
+sampleSel.onchange = () => loadSample(sampleSel.value);
+$("log").oninput = reparse;
+$("file").onchange = async (e) => {
+  if (e.target.files[0]) { $("log").value = await e.target.files[0].text(); reparse(); }
+};
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText('git log --reverse --date=short --pretty=format:"%ad|%an|%s" --numstat > history.txt');
+  $("copy").textContent = "Copied ✓";
+  setTimeout(() => { $("copy").textContent = "Copy command"; }, 1600);
+};
+for (const id of ["title", "format", "theme"]) $(id).oninput = draw;
+$("duration").oninput = () => { $("durVal").textContent = $("duration").value; draw(); };
+$("png").onclick = () => {
+  const a = document.createElement("a");
+  a.href = cv.toDataURL("image/png"); a.download = "gitfilm-frame.png"; a.click();
+};
+let recorder = null;
+$("export").onclick = () => {
+  if (!model || recorder) return;
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime) { $("err").textContent = "WebM export is not supported in this browser."; return; }
+  const chunks = [];
+  recorder = new MediaRecorder(cv.captureStream(30), { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
+    a.download = "gitfilm.webm"; a.click();
+    recorder = null; $("export").textContent = "Export WebM";
+  };
+  $("export").textContent = "● Recording…";
+  t = 0; draw();
+  recorder.start();
+  setPlaying(true);
+};
+loadSample("nebula");
+</script>
+</body>
+</html>

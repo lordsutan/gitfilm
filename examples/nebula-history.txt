@@ -1,0 +1,49 @@
+2024-01-08|Ayu|Initial commit: project skeleton
+120	0	README.md
+45	0	package.json
+2024-01-15|Ayu|Add config loader
+210	0	src/config.js
+60	0	test/config.test.js
+2024-02-02|Bimo|First renderer pass
+480	0	src/render.js
+90	0	src/canvas.js
+2024-02-20|Ayu|Fix config edge cases
+35	18	src/config.js
+22	4	test/config.test.js
+2024-03-05|Citra|Docs: getting started guide
+160	0	docs/guide.md
+12	6	README.md
+2024-03-18|Bimo|Renderer: layer support
+390	120	src/render.js
+140	0	src/layers.js
+2024-04-01|Ayu|CLI entry point
+180	0	src/cli.js
+30	10	package.json
+2024-04-22|Citra|Plugin API draft
+260	0	src/plugins.js
+80	0	docs/plugins.md
+2024-05-10|Bimo|Performance: dirty-region redraw
+150	95	src/render.js
+70	30	src/canvas.js
+2024-06-03|Ayu|Release 0.2.0
+25	25	package.json
+90	40	README.md
+2024-07-14|Citra|Examples gallery
+300	0	examples/demo.js
+120	0	examples/gallery.html
+2024-08-29|Bimo|Renderer rewrite: scene graph
+620	540	src/render.js
+280	60	src/layers.js
+2024-09-16|Ayu|Type definitions
+340	0	src/index.d.ts
+45	20	src/cli.js
+2024-10-07|Citra|Plugin marketplace index
+190	30	src/plugins.js
+110	25	docs/plugins.md
+2024-11-19|Bimo|Fix memory leak in layers
+55	40	src/layers.js
+30	12	test/config.test.js
+2024-12-12|Ayu|Release 1.0.0
+40	40	package.json
+150	80	README.md
+60	20	docs/guide.md
